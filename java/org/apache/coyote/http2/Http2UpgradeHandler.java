@@ -193,7 +193,8 @@ public class Http2UpgradeHandler extends AbstractStream implements InternalHttpU
     private int overheadCountFactor = Http2Protocol.DEFAULT_OVERHEAD_COUNT_FACTOR;
 
     // Track 'overhead' frames vs 'request/response' frames
-    private final AtomicLong overheadCount = new AtomicLong(-10);
+    private final AtomicLong overheadCount =
+            new AtomicLong(-10L * Http2Protocol.DEFAULT_OVERHEAD_COUNT_FACTOR);
 
 
     /**
@@ -637,6 +638,9 @@ public class Http2UpgradeHandler extends AbstractStream implements InternalHttpU
             log.debug(sm.getString("upgradeHandler.rst.debug", connectionId,
                     Integer.toString(se.getStreamId()), se.getError(), se.getMessage()));
         }
+
+        // Treat a sent reset like a received reset and increment the overhead count
+        increaseOverheadCount(overheadResetFactor);
 
         // Write a RST frame
         byte[] rstFrame = new byte[13];
@@ -1404,15 +1408,32 @@ public class Http2UpgradeHandler extends AbstractStream implements InternalHttpU
 
 
     private void reduceOverheadCount() {
-        overheadCount.decrementAndGet();
+        // A non-overhead frame reduces the overhead count by
+        // Http2Protocol.DEFAULT_OVERHEAD_REDUCTION_FACTOR. A simple browser
+        // request is likely to have one non-overhead frame (HEADERS) and one
+        // overhead frame (PRIORITY). With the default settings the overhead
+        // count will reduce by 10 for each simple request.
+        // Requests and responses with bodies will create additional
+        // non-overhead frames, further reducing the overhead count.
+        overheadCount.addAndGet(Http2Protocol.DEFAULT_OVERHEAD_REDUCTION_FACTOR);
     }
 
 
     private void increaseOverheadCount() {
+        // An overhead frame increases the overhead count by
+        // overheadCountFactor. By default, this means an overhead frame
+        // increases the overhead count by 10.
         overheadCount.addAndGet(overheadCountFactor);
     }
 
 
+    /**
+     * Increase the overhead count by the given amount. Used for reset frames
+     * (received or sent) which increase the overhead count by
+     * overheadResetFactor.
+     *
+     * @param increment The amount by which to increase the overhead count
+     */
     private void increaseOverheadCount(int increment) {
         overheadCount.addAndGet(increment);
     }
@@ -1525,6 +1546,8 @@ public class Http2UpgradeHandler extends AbstractStream implements InternalHttpU
 
     public void setOverheadCountFactor(int overheadCountFactor) {
         this.overheadCountFactor = overheadCountFactor;
+        // Initialise the overhead budget relative to the configured overhead count factor
+        overheadCount.set(-10L * overheadCountFactor);
     }
 
 
